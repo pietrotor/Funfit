@@ -55,13 +55,19 @@ const useBills = () => {
     })
   }, [variables, filtroDebounced, getSales])
 
+  // A new search can have fewer pages than the one the user is on.
+  const handleFilter = (value: string) => {
+    setFilter(value)
+    setVariables(prevVariables => ({ ...prevVariables, currentPage: 1 }))
+  }
+
   return {
     data,
     loading,
     refetch,
     variables,
     setVariables,
-    setFilter
+    setFilter: handleFilter
   }
 }
 

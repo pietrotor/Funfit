@@ -25,6 +25,7 @@ import { useAppSelector } from '@/store/index'
 import PageHeader from '@/components/molecules/PageHeader'
 import StatCard from '@/components/molecules/StatCard'
 import { formatBs } from '@/utils/formatBs'
+import { getAuthHeaders } from '@/utils/authHeaders'
 import InputComponent from '@/components/atoms/Input'
 import ComboInput from '@/components/atoms/ComboInput'
 // import { useGetUsersLazyQuery } from '@/graphql/graphql-types'
@@ -219,10 +220,17 @@ function Sales({ user }: SalesProps) {
       }
 
       const backendUrl = process.env.NEXT_PUBLIC_BACKENDURL?.replace('/graphql-api', '') || 'http://localhost:4000'
-      const response = await fetch(`${backendUrl}/api/sales/export?${params.toString()}`)
+      const response = await fetch(
+        `${backendUrl}/api/sales/export?${params.toString()}`,
+        { headers: getAuthHeaders() }
+      )
 
       if (!response.ok) {
-        throw new Error('Error al exportar')
+        throw new Error(
+          response.status === 401
+            ? 'Tu sesión expiró, vuelve a iniciar sesión'
+            : 'Error al exportar'
+        )
       }
 
       const blob = await response.blob()
@@ -304,7 +312,7 @@ function Sales({ user }: SalesProps) {
           />
           <InputComponent
             isRequired={false}
-            name="finalDate"
+            name="endDate"
             label="Fecha final"
             type="date"
             defaultValue={new Date().toISOString().split('T')[0]}
@@ -470,9 +478,9 @@ function Sales({ user }: SalesProps) {
             setVariables({ ...variables, currentPage: page })
           }
           isLoading={loading}
-          itemsPerPage={variables?.rows}
-          currentPage={variables?.currentPage}
-          totalPages={variables?.totalPages}
+          itemsPerPage={variables?.rows || data?.getSalesPaginated?.rows || 30}
+          currentPage={variables?.currentPage || 1}
+          totalPages={data?.getSalesPaginated?.totalPages || 1}
           enablePagination={true}
           totalItems={data?.getSalesPaginated?.totalRecords || 0}
           titles={[
@@ -489,8 +497,10 @@ function Sales({ user }: SalesProps) {
           items={(data?.getSalesPaginated?.data || []).map((sale, idx) => ({
             content: [
               <h3 key={idx} className="text-sm">
-                {' '}
-                {idx + 1}
+                {((variables?.currentPage || 1) - 1) *
+                  (variables?.rows || data?.getSalesPaginated?.rows || 30) +
+                  idx +
+                  1}
               </h3>,
               <div key={idx} className="min-w-0 text-sm">
                 <DateConverter dateString={sale.date} showTime />

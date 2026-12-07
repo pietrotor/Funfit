@@ -1,7 +1,8 @@
 import { GetServerSideProps } from 'next'
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { TrendingDown } from 'lucide-react'
+import { useDisclosure } from '@nextui-org/react'
+import { Download, TrendingDown } from 'lucide-react'
 import AdministrationLayout from '@/components/templates/layouts'
 import { authUserHeader } from '@/utils/verificationUser'
 import { useBills } from '@/services/useBills'
@@ -10,10 +11,12 @@ import { BillPaginationInterface } from '@/interfaces/paginationInterfaces'
 import { useBillController } from '@/hooks/use-bill-controller'
 import { AdminButton } from '@/components/atoms/Button/AdminButton'
 import { ConfirmModal } from '@/components/atoms/modals/ConfirmModal'
+import ExportModal from '@/components/atoms/modals/ExportModal'
 import InputComponent from '@/components/atoms/Input'
 import PageHeader from '@/components/molecules/PageHeader'
 import StatCard from '@/components/molecules/StatCard'
 import { formatBs } from '@/utils/formatBs'
+import { getAuthHeaders } from '@/utils/authHeaders'
 import { useBillsSummary } from '@/services/useBillsSummary'
 import { useAppSelector } from '@/store/index'
 
@@ -45,6 +48,73 @@ const BillPage = ({ user }: { user: any }) => {
   const initialDate = watch('initialDate')
   const endDate = watch('endDate')
 
+  // The totals come from the server response, the local state only keeps the
+  // filters and the page the user asked for.
+  const billsResponse = data?.getBills
+  const pagination: BillPaginationInterface = {
+    ...variables,
+    currentPage: variables?.currentPage || 1,
+    rows: variables?.rows || billsResponse?.rows || 30,
+    totalPages: billsResponse?.totalPages || 1,
+    totalRecords: billsResponse?.totalRecords || 0
+  }
+
+  const [exportStatus, setExportStatus] = useState<
+    'idle' | 'loading' | 'success' | 'error'
+  >('idle')
+  const [exportError, setExportError] = useState('')
+  const exportModal = useDisclosure()
+
+  // Downloads the same branch and date range the table is showing.
+  const handleExportToExcel = async () => {
+    try {
+      setExportStatus('loading')
+      setExportError('')
+      exportModal.onOpen()
+
+      const params = new URLSearchParams({
+        branchId: currentBranch.id,
+        initialDate,
+        endDate
+      })
+      const backendUrl =
+        process.env.NEXT_PUBLIC_BACKENDURL?.replace('/graphql-api', '') ||
+        'http://localhost:4000'
+      const response = await fetch(
+        `${backendUrl}/api/bills/export?${params.toString()}`,
+        { headers: getAuthHeaders() }
+      )
+      if (!response.ok) {
+        throw new Error(
+          response.status === 401
+            ? 'Tu sesión expiró, vuelve a iniciar sesión'
+            : 'Error al exportar'
+        )
+      }
+
+      const blob = await response.blob()
+      const url = window.URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `gastos_${currentBranch.name}_${initialDate}_${endDate}.xlsx`
+      document.body.appendChild(a)
+      a.click()
+      window.URL.revokeObjectURL(url)
+      document.body.removeChild(a)
+
+      setExportStatus('success')
+    } catch (error: any) {
+      console.error('Error al exportar:', error)
+      setExportError(error.message || 'Error al exportar el archivo Excel')
+      setExportStatus('error')
+    }
+  }
+
+  const handleCloseExportModal = () => {
+    exportModal.onClose()
+    if (exportStatus === 'error') setExportStatus('idle')
+  }
+
   useEffect(() => {
     if (!currentBranch.id) return
     setVariables(prevVariables => ({
@@ -68,12 +138,23 @@ const BillPage = ({ user }: { user: any }) => {
           <PageHeader
             title="Gastos"
             actions={
-              <AdminButton
-                onClick={disclosure.onOpen}
-                color="secondary"
-                text="Agregar nuevo gasto"
-                iconName="Box"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportToExcel}
+                  disabled={exportStatus === 'loading' || !currentBranch.id}
+                  className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-primary-darken focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  <Download className="h-4 w-4" aria-hidden />
+                  Exportar a Excel
+                </button>
+                <AdminButton
+                  onClick={disclosure.onOpen}
+                  color="secondary"
+                  text="Agregar nuevo gasto"
+                  iconName="Box"
+                />
+              </div>
             }
           />
           <div className="mb-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-end">
@@ -115,9 +196,11 @@ const BillPage = ({ user }: { user: any }) => {
               onChangePage={page =>
                 setVariables({ ...variables, currentPage: page })
               }
-              onChangeRow={row => setVariables({ ...variables, rows: row })}
+              onChangeRow={row =>
+                setVariables({ ...variables, rows: row, currentPage: 1 })
+              }
               onFilter={setFilter}
-              pagination={variables as BillPaginationInterface}
+              pagination={pagination}
               onDelete={handleDelete}
             />
           </div>
@@ -136,6 +219,12 @@ const BillPage = ({ user }: { user: any }) => {
             }
           )
         }
+      />
+      <ExportModal
+        isOpen={exportModal.isOpen}
+        onClose={handleCloseExportModal}
+        status={exportStatus}
+        errorMessage={exportError}
       />
       <ConfirmModal
         cancelText="Cancelar"

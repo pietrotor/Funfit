@@ -1,10 +1,11 @@
+import { Types } from 'mongoose'
 import { BadRequestError } from '@/lib/graphqlerrors'
 import { Bill, IBill, IModelBill } from '../models'
 import { BillRepository } from '../repositories'
 import { BillPaginationInput, CreateBillInput } from '@/graphql/graphql_types'
 import { addDays } from 'helpers'
 import { getInstancesPagination } from './generic.service'
-import { BusinessBalanceDto } from 'dtos'
+import { BillsExportDto, BusinessBalanceDto } from 'dtos'
 
 export class BillService extends BillRepository<objectId> {
   async getBills(billPaginationInput: BillPaginationInput) {
@@ -50,6 +51,28 @@ export class BillService extends BillRepository<objectId> {
       throw new BadRequestError('No se encontro la sucursal')
     }
     return billInstance
+  }
+
+  /**
+   * Every bill of the period, without pagination. It uses the same accounting
+   * date range as the list and the summary, so the three always match.
+   */
+  async getBillsForExport(exportInput: BillsExportDto) {
+    const { branchId, initialDate, endDate } = exportInput
+    const initialDateQuery = new Date(initialDate)
+    initialDateQuery.setHours(4, 0, 0, 0)
+
+    return await Bill.find({
+      deleted: false,
+      date: {
+        $gte: initialDateQuery,
+        $lt: addDays(new Date(endDate), 1)
+      },
+      ...(branchId ? { branchId: new Types.ObjectId(branchId) } : {})
+    })
+      .populate('createdBy')
+      .sort({ date: -1, _id: -1 })
+      .lean()
   }
 
   async getBillByIdInstance(id: objectId) {

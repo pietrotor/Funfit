@@ -22,7 +22,13 @@ const uploadLink = createUploadLink({
   }
 })
 const client = new ApolloClient({
-  cache: new InMemoryCache(),
+  cache: new InMemoryCache({
+    typePolicies: {
+      // salesByBranch and billsByBranch share this type and the same branch id,
+      // so normalizing it makes one list overwrite the other.
+      BranchSales: { keyFields: false }
+    }
+  }),
   credentials: 'include',
   // link: concat(uploadLink, authMiddleware)
   link: uploadLink

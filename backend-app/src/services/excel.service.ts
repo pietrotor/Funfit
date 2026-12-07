@@ -1,7 +1,8 @@
 import ExcelJS from 'exceljs'
 import { Response } from 'express'
-import { saleCore, branchCore } from '.'
+import { saleCore, branchCore, billCore } from '.'
 import { SalesExportInput } from './sale.service'
+import { BillsExportDto } from 'dtos'
 import mongoose from 'mongoose'
 
 export class ExcelService {
@@ -342,6 +343,154 @@ export class ExcelService {
     res.setHeader(
       'Content-Disposition',
       `attachment; filename=ventas_${branchName}_${initialDate}_${endDate}.xlsx`
+    )
+
+    await workbook.xlsx.write(res)
+    res.end()
+  }
+
+  async exportBillsToExcel(
+    exportInput: BillsExportDto,
+    res: Response
+  ): Promise<void> {
+    const { branchId, initialDate, endDate } = exportInput
+
+    let branchName = 'Todas'
+    if (branchId) {
+      try {
+        const branch = await branchCore.getBranchById(
+          new mongoose.Types.ObjectId(branchId) as any
+        )
+        branchName = branch.name
+      } catch (e) {
+        branchName = 'Sucursal'
+      }
+    }
+
+    const bills = await billCore.getBillsForExport(exportInput)
+
+    const workbook = new ExcelJS.Workbook()
+    workbook.creator = 'FunFit'
+    workbook.created = new Date()
+    const worksheet = workbook.addWorksheet('Reporte de Gastos')
+
+    const thinBorder = {
+      top: { style: 'thin' as const, color: { argb: 'FFD9D9D9' } },
+      left: { style: 'thin' as const, color: { argb: 'FFD9D9D9' } },
+      bottom: { style: 'thin' as const, color: { argb: 'FFD9D9D9' } },
+      right: { style: 'thin' as const, color: { argb: 'FFD9D9D9' } }
+    }
+
+    // Title and period
+    worksheet.mergeCells('A1:F1')
+    const titleCell = worksheet.getCell('A1')
+    titleCell.value = `Reporte de Gastos - ${branchName}`
+    titleCell.font = { bold: true, size: 18, color: { argb: 'FF1F4E79' } }
+    titleCell.alignment = { horizontal: 'center', vertical: 'middle' }
+    worksheet.getRow(1).height = 30
+
+    worksheet.mergeCells('A2:F2')
+    const periodCell = worksheet.getCell('A2')
+    periodCell.value = `Período: ${initialDate} al ${endDate}`
+    periodCell.font = { italic: true, size: 11, color: { argb: 'FF666666' } }
+    periodCell.alignment = { horizontal: 'center' }
+
+    // Summary
+    const total = bills.reduce((acc, bill) => acc + (bill.amount || 0), 0)
+    const summary = [
+      { row: 4, label: 'Total gastos:', value: total, numFmt: '#,##0.00' },
+      { row: 5, label: 'Total registros:', value: bills.length, numFmt: '0' }
+    ]
+    summary.forEach(({ row, label, value, numFmt }) => {
+      const labelCell = worksheet.getCell(`B${row}`)
+      labelCell.value = label
+      labelCell.font = { bold: true, size: 11 }
+      labelCell.alignment = { horizontal: 'right' }
+      labelCell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFE2EFDA' }
+      }
+      const valueCell = worksheet.getCell(`C${row}`)
+      valueCell.value = value
+      valueCell.numFmt = numFmt
+      valueCell.font = { bold: true, size: 12, color: { argb: 'FF375623' } }
+      valueCell.alignment = { horizontal: 'center' }
+      valueCell.fill = labelCell.fill
+    })
+
+    const DATA_HEADER_ROW = 7
+    const columns = [
+      { header: '#', width: 6 },
+      { header: 'Título', width: 32 },
+      { header: 'Monto (Bs)', width: 16 },
+      { header: 'Fecha', width: 14 },
+      { header: 'Detalle', width: 40 },
+      { header: 'Registrado por', width: 25 }
+    ]
+    columns.forEach((column, i) => {
+      worksheet.getColumn(i + 1).width = column.width
+    })
+
+    const headerRow = worksheet.getRow(DATA_HEADER_ROW)
+    headerRow.values = columns.map(column => column.header)
+    headerRow.height = 25
+    headerRow.eachCell(cell => {
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 }
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FF4472C4' }
+      }
+      cell.alignment = { horizontal: 'center', vertical: 'middle' }
+      cell.border = {
+        top: { style: 'thin' },
+        left: { style: 'thin' },
+        bottom: { style: 'thin' },
+        right: { style: 'thin' }
+      }
+    })
+
+    bills.forEach((bill, idx) => {
+      // The bill date is saved as the chosen day plus 6 hours, so the UTC day
+      // is always the day the user picked.
+      const date = new Date(bill.date)
+      const day = String(date.getUTCDate()).padStart(2, '0')
+      const month = String(date.getUTCMonth() + 1).padStart(2, '0')
+      const createdBy = bill.createdBy as any
+      const row = worksheet.addRow([
+        idx + 1,
+        bill.title || '-',
+        bill.amount || 0,
+        `${day}/${month}/${date.getUTCFullYear()}`,
+        bill.detail || '-',
+        createdBy
+          ? `${createdBy.name || ''} ${createdBy.lastName || ''}`.trim()
+          : '-'
+      ])
+      row.getCell(3).numFmt = '#,##0.00'
+      row.eachCell(cell => {
+        cell.border = thinBorder
+      })
+    })
+
+    worksheet.views = [
+      {
+        state: 'frozen',
+        xSplit: 0,
+        ySplit: DATA_HEADER_ROW,
+        topLeftCell: `A${DATA_HEADER_ROW + 1}`,
+        activeCell: `A${DATA_HEADER_ROW + 1}`
+      }
+    ]
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename=gastos_${encodeURIComponent(branchName)}_${initialDate}_${endDate}.xlsx`
     )
 
     await workbook.xlsx.write(res)
